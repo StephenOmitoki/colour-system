@@ -200,7 +200,7 @@ function assets() {
     let ruleCount = null, blocked = false;
     try { ruleCount = s.cssRules.length; } catch (e) { blocked = true; }
     return {
-      href: s.href || '(inline <style>)',
+      href: s.href || '(inline style element)',
       media: s.media && s.media.mediaText ? s.media.mediaText : 'all',
       ruleCount,
       corsBlocked: blocked
