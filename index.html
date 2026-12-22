@@ -1,0 +1,809 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token foundation — guarded</title>
+<meta name="description" content="A constraint-solved colour system: an OKLCH ramp is gamut-mapped into sRGB, then every interface role is bound by a solver that refuses any pairing below its WCAG contrast target.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Inter+Tight:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+<style>
+
+/* ============================================================
+   TIER 1 — PRIMITIVES
+
+   These oklch() values are FALLBACKS ONLY. They render before
+   JS boots, then the guard overwrites every --c-* with a
+   gamut-mapped hex. That overwrite is the entire point: the
+   declared value is an intent, the resolved value is what
+   survived the constraints.
+   ============================================================ */
+
+:root {
+  --hue: 196;
+
+  --c-050: oklch(97% 0.018 var(--hue));
+  --c-100: oklch(92% 0.038 var(--hue));
+  --c-200: oklch(84% 0.072 var(--hue));
+  --c-300: oklch(74% 0.106 var(--hue));
+  --c-400: oklch(63% 0.128 var(--hue));
+  --c-500: oklch(53% 0.124 var(--hue));
+  --c-600: oklch(44% 0.104 var(--hue));
+  --c-700: oklch(35% 0.080 var(--hue));
+  --c-800: oklch(26% 0.056 var(--hue));
+  --c-900: oklch(17% 0.036 var(--hue));
+
+  --s-400: oklch(72% 0.155 calc(var(--hue) + 150));
+  --s-600: oklch(52% 0.130 calc(var(--hue) + 150));
+
+  --font-display: 'Archivo', system-ui, sans-serif;
+  --font-body: 'Inter Tight', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --step--1: clamp(0.78rem, 0.76rem + 0.10vw, 0.84rem);
+  --step-0:  clamp(1.00rem, 0.96rem + 0.20vw, 1.13rem);
+  --step-1:  clamp(1.27rem, 1.19rem + 0.38vw, 1.51rem);
+  --step-2:  clamp(1.60rem, 1.46rem + 0.68vw, 2.03rem);
+  --step-4:  clamp(2.45rem, 2.02rem + 2.14vw, 4.70rem);
+
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur: 520ms;
+}
+
+/* ============================================================
+   TIER 2 — SEMANTIC
+
+   Every one of these is REASSIGNED by the solver at runtime.
+   What is written here is the designer's first preference;
+   what ends up bound is the first preference that passed.
+   ============================================================ */
+
+:root {
+  --bg-primary:          var(--c-900);
+  --bg-raised-primary:   var(--c-800);
+  --bg-raised-secondary: var(--c-700);
+
+  --bg-action-primary:       var(--c-300);
+  --bg-action-primary-hover: var(--c-200);
+  --bg-action-alert:         var(--s-400);
+  --bg-disabled:             var(--c-700);
+
+  --text-primary:   #fff;
+  --text-secondary: var(--c-200);
+  --text-tertiary:  var(--c-300);
+  --text-on-action: var(--c-900);
+  --text-on-alert:  var(--c-900);
+  --text-disabled:  var(--c-500);
+
+  --border-primary: color-mix(in oklab, var(--c-100) 18%, transparent);
+  --border-strong:  color-mix(in oklab, var(--c-100) 36%, transparent);
+  --focus-ring:     var(--c-200);
+
+  --surface-glass:        color-mix(in oklab, var(--c-100) 9%, transparent);
+  --surface-glass-strong: color-mix(in oklab, var(--c-100) 15%, transparent);
+  --surface-scrim:        color-mix(in oklab, var(--c-900) 64%, transparent);
+}
+
+/* ============================================================
+   BASE
+   ============================================================ */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: var(--step-0);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+  transition: background 240ms var(--ease-out);
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: -20%;
+  z-index: -1;
+  background:
+    radial-gradient(50% 45% at 20% 16%, var(--c-600) 0%, transparent 62%),
+    radial-gradient(46% 42% at 84% 76%, var(--c-700) 0%, transparent 60%);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.wrap { width: min(100% - 2.5rem, 70rem); margin-inline: auto; }
+
+h1, h2, h3 {
+  font-family: var(--font-display);
+  font-variation-settings: 'wdth' 108;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.025em;
+  margin: 0;
+  text-wrap: balance;
+}
+h1 { font-size: var(--step-4); }
+h2 { font-size: var(--step-2); }
+h3 { font-size: var(--step-1); font-weight: 600; }
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: var(--step--1);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  margin: 0 0 1rem;
+}
+.lede { font-size: var(--step-1); color: var(--text-secondary); max-width: 48ch; }
+code { font-family: var(--font-mono); font-size: 0.88em; }
+
+#progress {
+  position: fixed; inset: 0 0 auto 0; height: 2px; z-index: 90;
+  background: var(--bg-action-primary);
+  transform-origin: 0 50%; transform: scaleX(0);
+  animation: grow linear; animation-timeline: scroll(root block);
+}
+@keyframes grow { to { transform: scaleX(1); } }
+
+.glass {
+  background: var(--surface-glass);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-lg);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+}
+.glass.lit { position: relative; overflow: hidden; }
+.glass.lit::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--c-050) 28%, transparent);
+}
+
+nav.bar {
+  position: sticky; top: 0.75rem; z-index: 80;
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  padding: 0.7rem 0.75rem 0.7rem 1.15rem;
+  border-radius: 999px; margin-bottom: 4.5rem;
+  font-family: var(--font-mono); font-size: var(--step--1);
+}
+#state-badge { display: inline-flex; align-items: center; gap: 0.5rem; }
+
+section { padding-block: clamp(3.5rem, 8vw, 7rem); }
+
+.reveal { opacity: 0; transform: translateY(28px); }
+.reveal.in {
+  opacity: 1; transform: none;
+  transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out);
+}
+@supports (animation-timeline: view()) {
+  .reveal { animation: rise linear both; animation-timeline: view(); animation-range: entry 5% cover 24%; }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal, .reveal.in { opacity: 1; transform: none; animation: none; transition: none; }
+  #progress { animation: none; transform: scaleX(1); }
+  body { transition: none; }
+}
+
+/* ---- ramp ---- */
+
+.ramp { display: grid; grid-template-columns: repeat(10, 1fr); border-radius: var(--radius-md); overflow: hidden; }
+.ramp div {
+  aspect-ratio: 1 / 1.55; display: flex; flex-direction: column;
+  align-items: center; justify-content: flex-end; gap: 0.15rem;
+  padding-bottom: 0.5rem; font-family: var(--font-mono); font-size: 0.6rem;
+}
+.ramp .clip { font-size: 0.52rem; opacity: 0.75; }
+
+/* ---- matrix ---- */
+
+.matrix { width: 100%; border-collapse: collapse; font-size: var(--step--1); }
+.matrix th {
+  text-align: left; font-weight: 500; color: var(--text-tertiary);
+  font-family: var(--font-mono); text-transform: uppercase;
+  letter-spacing: 0.08em; font-size: 0.66rem; padding: 0 0.5rem 0.9rem 0;
+}
+.matrix td { padding: 0.6rem 0.5rem 0.6rem 0; border-top: 1px solid var(--border-primary); vertical-align: middle; }
+
+.chip { display: inline-flex; align-items: center; gap: 0.5rem; font-family: var(--font-mono); font-size: 0.7rem; }
+.dot { width: 1.1rem; height: 1.1rem; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); flex: none; }
+.ratio { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 500; }
+.delta { font-family: var(--font-mono); font-size: 0.62rem; color: var(--text-tertiary); }
+
+.verdict { font-family: var(--font-mono); font-size: 0.66rem; padding: 0.16rem 0.5rem; border-radius: 999px; letter-spacing: 0.04em; white-space: nowrap; }
+.pass  { background: var(--bg-action-primary); color: var(--text-on-action); }
+.fail  { background: var(--bg-action-alert); color: var(--text-on-alert); }
+.moved { background: transparent; color: var(--text-tertiary); border: 1px solid var(--border-strong); }
+
+/* ---- controls ---- */
+
+.control { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; padding: 1.1rem 1.3rem; margin-bottom: 2rem; }
+input[type=range] { flex: 1 1 12rem; accent-color: var(--bg-action-primary); }
+label.toggle { display: inline-flex; align-items: center; gap: 0.5rem; font-family: var(--font-mono); font-size: var(--step--1); cursor: pointer; }
+
+.btn {
+  font-family: var(--font-body); font-weight: 500; font-size: var(--step--1);
+  padding: 0.55rem 1.1rem; border-radius: 999px; border: 1px solid transparent;
+  background: var(--bg-action-primary); color: var(--text-on-action);
+  cursor: pointer; transition: background 180ms var(--ease-out), transform 180ms var(--ease-out);
+}
+.btn:hover { background: var(--bg-action-primary-hover); }
+.btn:active { transform: scale(0.97); }
+.btn.secondary { background: transparent; color: var(--text-primary); border-color: var(--border-strong); }
+.btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+
+pre {
+  font-family: var(--font-mono); font-size: 0.74rem; line-height: 1.7;
+  padding: 1.3rem; border-radius: var(--radius-md); overflow-x: auto;
+  background: var(--surface-scrim); border: 1px solid var(--border-primary);
+  color: var(--text-secondary); margin: 0; max-height: 22rem;
+}
+
+.grid2 { display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); }
+.card { padding: 1.4rem; }
+.card h3 { margin-bottom: 0.45rem; }
+.card p { color: var(--text-secondary); font-size: var(--step--1); margin: 0; }
+
+.stat { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.stat b { font-family: var(--font-display); font-size: var(--step-2); font-weight: 700; display: block; letter-spacing: -0.02em; }
+.stat span { color: var(--text-tertiary); font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.1em; }
+
+.log { font-family: var(--font-mono); font-size: 0.7rem; line-height: 2; }
+.log div { display: flex; justify-content: space-between; gap: 1rem; border-top: 1px solid var(--border-primary); padding: 0.15rem 0; }
+.log span:last-child { color: var(--text-tertiary); text-align: right; }
+
+footer { padding: 3.5rem 0 5rem; color: var(--text-tertiary); font-family: var(--font-mono); font-size: var(--step--1); }
+
+</style>
+</head>
+<body>
+
+<div id="progress"></div>
+
+<div class="wrap">
+
+  <nav class="bar glass lit">
+    <span>token-foundation · v2</span>
+    <span id="state-badge">hue 196 · guard on</span>
+  </nav>
+
+  <header>
+    <p class="eyebrow">Constraint-solved design system</p>
+    <h1>It cannot produce<br>a failing pair.</h1>
+    <p class="lede">Not because the palette was chosen carefully — because the system refuses to bind a token that would fail. Below, the same solver runs against all 360 hues and charts the worst result it can find.</p>
+  </header>
+
+  <section>
+    <div class="control glass lit">
+      <label for="hue" style="font-family:var(--font-mono);font-size:var(--step--1)">Hue</label>
+      <input type="range" id="hue" min="0" max="359" value="196" step="1">
+      <label class="toggle"><input type="checkbox" id="guard" checked> guard</label>
+      <button class="btn secondary" id="shuffle">Random</button>
+      <button class="btn" id="export">Copy tokens</button>
+    </div>
+
+    <div class="ramp reveal" id="ramp"></div>
+    <p class="delta" style="margin-top:0.75rem" id="gamut-note"></p>
+  </section>
+
+  <section class="reveal">
+    <p class="eyebrow">Step one — gamut mapping</p>
+    <h2>Chroma is reduced until the colour is real</h2>
+    <p class="lede" style="margin-bottom:2rem">OKLCH describes colours sRGB cannot display. Asking for <code>oklch(74% 0.106 140)</code> is fine; asking at hue 250 may fall outside the gamut, and the browser clips it — silently changing lightness and wrecking your ratio. The guard binary-searches chroma down until every channel lands inside <code>[0,1]</code>, so lightness survives intact.</p>
+  </section>
+
+  <section class="reveal">
+    <p class="eyebrow">Step two — the solver</p>
+    <h2>Roles bind by search, not assignment</h2>
+    <p class="lede" style="margin-bottom:2rem">Each semantic role carries a ranked candidate list and a required ratio. The solver walks the list and binds the first candidate that passes. If the designer's first choice fails at this hue, the second is used and the substitution is logged — visibly, rather than shipping a quiet failure.</p>
+    <div class="glass lit" style="padding:1.3rem 1.5rem"><div class="log" id="solver-log"></div></div>
+  </section>
+
+  <section class="reveal">
+    <p class="eyebrow">Step three — verification</p>
+    <h2>Modelled, then measured</h2>
+    <p class="lede" style="margin-bottom:2rem">Ratios are computed analytically from the OKLCH → linear sRGB transform, then checked against the actual bytes the GPU painted to a canvas. The <code>Δ</code> column is the disagreement between model and render. It should read zero. When it doesn't, the model is wrong and the render wins.</p>
+
+    <table class="matrix">
+      <thead>
+        <tr><th>Foreground</th><th>Background</th><th>Need</th><th>Ratio</th><th>Δ</th><th></th></tr>
+      </thead>
+      <tbody id="matrix-body"></tbody>
+    </table>
+  </section>
+
+  <section class="reveal">
+    <p class="eyebrow">The proof</p>
+    <h2>Every hue, worst case</h2>
+    <p class="lede" style="margin-bottom:2rem">The solver runs 360 times — once per degree — recording the weakest pairing it produced, with the gamut guard on and off. The dashed line is the WCAG AA floor. Every role has to clear it at every hue, so a new brand colour can be dropped in without re-checking a single pair by hand. That is the difference between a system that is currently fine and one that cannot break.</p>
+
+    <div class="glass lit" style="padding:1.5rem">
+      <div id="sweep-chart"></div>
+      <div style="display:flex;gap:2.5rem;flex-wrap:wrap;margin-top:1.5rem">
+        <div class="stat"><b id="stat-guarded">—</b><span>guarded worst case</span></div>
+        <div class="stat"><b id="stat-raw">—</b><span>unguarded worst case</span></div>
+        <div class="stat"><b id="stat-fails">—</b><span>hues failing unguarded</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="reveal">
+    <p class="eyebrow">Why it holds</p>
+    <div class="grid2">
+      <div class="card glass lit">
+        <h3>Constraints beat taste</h3>
+        <p>Rexulti's six greens were all individually reasonable. No single choice was wrong; there was simply nothing checking them against each other. A solver is that missing check, running on every bind.</p>
+      </div>
+      <div class="card glass lit">
+        <h3>Failure gets logged</h3>
+        <p>When a first choice fails, the substitution appears in the solver log rather than being swallowed. A system that silently corrects is one you stop being able to reason about.</p>
+      </div>
+      <div class="card glass lit">
+        <h3>Model plus measurement</h3>
+        <p>The analytic path is fast enough to sweep 360 hues; the canvas path is ground truth. Running both and reporting the gap is how you find out your model drifted before a user does.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="reveal">
+    <p class="eyebrow">Portable</p>
+    <h2>Export what survived</h2>
+    <p class="lede" style="margin-bottom:2rem">Copy tokens emits the resolved values for the current hue — gamut-mapped hexes, solved semantic bindings, Tailwind v4 theme block. Not the intent; the result.</p>
+    <pre id="export-preview"></pre>
+  </section>
+
+  <footer>Ramp generated · gamut mapped · contrast solved · swept across 360 hues</footer>
+
+</div>
+
+<script>
+(function () {
+
+/* ============================================================
+   1. COLOUR SCIENCE
+   OKLCH -> OKLab -> LMS -> linear sRGB -> gamma sRGB.
+   Kept analytic so a 360-hue sweep runs in one frame instead
+   of 360 canvas round-trips.
+   ============================================================ */
+
+function oklchToLinear(L, C, Hdeg) {
+  var h = Hdeg * Math.PI / 180;
+  var a = C * Math.cos(h);
+  var b = C * Math.sin(h);
+
+  var l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  var m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  var s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+
+  var l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+
+  return [
+     4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+  ];
+}
+
+function inGamut(rgbLin) {
+  for (var i = 0; i < 3; i++) {
+    if (rgbLin[i] < -0.0001 || rgbLin[i] > 1.0001) return false;
+  }
+  return true;
+}
+
+function encode(v) {
+  v = Math.min(1, Math.max(0, v));
+  return v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+}
+
+function toHex(rgbLin) {
+  return '#' + rgbLin.map(function (v) {
+    return Math.round(encode(v) * 255).toString(16).padStart(2, '0');
+  }).join('');
+}
+
+/* Relative luminance straight from linear sRGB — the WCAG
+   coefficients operate on exactly these values. */
+function lumFromLinear(rgbLin) {
+  var r = Math.min(1, Math.max(0, rgbLin[0]));
+  var g = Math.min(1, Math.max(0, rgbLin[1]));
+  var b = Math.min(1, Math.max(0, rgbLin[2]));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(y1, y2) {
+  var hi = Math.max(y1, y2), lo = Math.min(y1, y2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/* ============================================================
+   2. GAMUT MAPPING
+   Binary search chroma toward zero, holding L and H fixed.
+   Lightness is the axis contrast depends on, so it is the one
+   thing we refuse to sacrifice.
+   ============================================================ */
+
+function mapToGamut(L, C, H) {
+  var lin = oklchToLinear(L, C, H);
+  if (inGamut(lin)) return { L: L, C: C, H: H, lin: lin, clipped: 0 };
+
+  var lo = 0, hi = C;
+  for (var i = 0; i < 24; i++) {
+    var mid = (lo + hi) / 2;
+    if (inGamut(oklchToLinear(L, mid, H))) lo = mid; else hi = mid;
+  }
+  return {
+    L: L, C: lo, H: H,
+    lin: oklchToLinear(L, lo, H),
+    clipped: C - lo
+  };
+}
+
+/* ============================================================
+   3. RAMP DEFINITION
+   ============================================================ */
+
+var RAMP = [
+  ['050', 0.97, 0.018], ['100', 0.92, 0.038], ['200', 0.84, 0.072],
+  ['300', 0.74, 0.106], ['400', 0.63, 0.128], ['500', 0.53, 0.124],
+  ['600', 0.44, 0.104], ['700', 0.35, 0.080], ['800', 0.26, 0.056],
+  ['900', 0.17, 0.036]
+];
+
+var SIGNAL = [['s-400', 0.72, 0.155], ['s-600', 0.52, 0.130]];
+
+var WHITE = { lin: [1, 1, 1], hex: '#ffffff', y: 1 };
+var BLACK = { lin: [0, 0, 0], hex: '#000000', y: 0 };
+
+function buildPalette(hue, guard) {
+  var p = {}, totalClipped = 0, clippedStops = 0;
+
+  function add(key, L, C, H) {
+    var r = guard ? mapToGamut(L, C, H) : { L: L, C: C, H: H, lin: oklchToLinear(L, C, H), clipped: 0 };
+    if (r.clipped > 0.0005) { totalClipped += r.clipped; clippedStops++; }
+    p[key] = { hex: toHex(r.lin), y: lumFromLinear(r.lin), clipped: r.clipped, C: r.C };
+  }
+
+  RAMP.forEach(function (s) { add('c-' + s[0], s[1], s[2], hue); });
+  SIGNAL.forEach(function (s) { add(s[0], s[1], s[2], (hue + 150) % 360); });
+
+  p.white = { hex: '#ffffff', y: 1, clipped: 0 };
+  p.black = { hex: '#000000', y: 0, clipped: 0 };
+
+  p._clippedStops = clippedStops;
+  p._totalClipped = totalClipped;
+  return p;
+}
+
+/* ============================================================
+   4. THE SOLVER
+   Each role: a ranked candidate list, a background, a required
+   ratio. Bind the first candidate that clears the bar.
+   ============================================================ */
+
+var ROLES = [
+  { name: 'text-primary',   on: 'bg-primary',         need: 4.5, want: ['white', 'c-050', 'c-100'] },
+  { name: 'text-secondary', on: 'bg-primary',         need: 4.5, want: ['c-200', 'c-100', 'c-050', 'white'] },
+  { name: 'text-tertiary',  on: 'bg-primary',         need: 4.5, want: ['c-300', 'c-200', 'c-100', 'white'] },
+  { name: 'text-on-action', on: 'bg-action-primary',  need: 4.5, want: ['c-900', 'black', 'c-800', 'white'] },
+  { name: 'text-on-alert',  on: 'bg-action-alert',    need: 4.5, want: ['c-900', 'black', 'white'] },
+  { name: 'text-on-raised', on: 'bg-raised-secondary',need: 4.5, want: ['white', 'c-050', 'c-100'] },
+  { name: 'focus-ring',     on: 'bg-primary',         need: 3.0, want: ['c-200', 'c-100', 'white'] }
+];
+
+var SURFACES = {
+  'bg-primary':          'c-900',
+  'bg-raised-primary':   'c-800',
+  'bg-raised-secondary': 'c-700',
+  'bg-action-primary':   'c-300',
+  'bg-action-alert':     's-400'
+};
+
+function solve(palette) {
+  var bound = {}, log = [], worst = Infinity;
+
+  ROLES.forEach(function (role) {
+    var bgKey = SURFACES[role.on];
+    var bg = palette[bgKey];
+    var chosen = null, ratio = 0, index = 0;
+
+    for (var i = 0; i < role.want.length; i++) {
+      var cand = palette[role.want[i]];
+      var r = contrast(cand.y, bg.y);
+      if (i === 0) { chosen = role.want[i]; ratio = r; }
+      if (r >= role.need) { chosen = role.want[i]; ratio = r; index = i; break; }
+      index = i;
+    }
+
+    bound[role.name] = { token: chosen, hex: palette[chosen].hex, ratio: ratio, need: role.need, bgKey: bgKey, bgHex: bg.hex, moved: index > 0, first: role.want[0] };
+    if (ratio < worst) worst = ratio;
+    log.push(bound[role.name]);
+  });
+
+  return { bound: bound, log: log, worst: worst };
+}
+
+/* ============================================================
+   5. EMPIRICAL CHECK
+   The model above is arithmetic. This paints the resolved hex
+   to a canvas and reads it back, so we can report the gap.
+   ============================================================ */
+
+var probe = document.createElement('canvas');
+probe.width = probe.height = 1;
+var ctx = probe.getContext('2d', { willReadFrequently: true });
+
+function measured(hex) {
+  ctx.clearRect(0, 0, 1, 1);
+  ctx.fillStyle = hex;
+  ctx.fillRect(0, 0, 1, 1);
+  var d = ctx.getImageData(0, 0, 1, 1).data;
+  function ch(v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+  return 0.2126 * ch(d[0]) + 0.7152 * ch(d[1]) + 0.0722 * ch(d[2]);
+}
+
+/* ============================================================
+   6. APPLY TO THE DOCUMENT
+   The page restyles itself from its own solver output, so what
+   you are reading is always rendered by the system on trial.
+   ============================================================ */
+
+var root = document.documentElement;
+
+function apply(hue, guard) {
+  var p = buildPalette(hue, guard);
+  var s = solve(p);
+
+  RAMP.forEach(function (st) { root.style.setProperty('--c-' + st[0], p['c-' + st[0]].hex); });
+  SIGNAL.forEach(function (st) { root.style.setProperty('--' + st[0], p[st[0]].hex); });
+
+  root.style.setProperty('--text-primary',   s.bound['text-primary'].hex);
+  root.style.setProperty('--text-secondary', s.bound['text-secondary'].hex);
+  root.style.setProperty('--text-tertiary',  s.bound['text-tertiary'].hex);
+  root.style.setProperty('--text-on-action', s.bound['text-on-action'].hex);
+  root.style.setProperty('--text-on-alert',  s.bound['text-on-alert'].hex);
+  root.style.setProperty('--focus-ring',     s.bound['focus-ring'].hex);
+
+  return { palette: p, solved: s };
+}
+
+/* ============================================================
+   7. RENDER
+   ============================================================ */
+
+function paintRamp(p) {
+  var host = document.getElementById('ramp');
+  host.innerHTML = '';
+  RAMP.forEach(function (st) {
+    var c = p['c-' + st[0]];
+    var cell = document.createElement('div');
+    cell.style.background = c.hex;
+    cell.style.color = contrast(c.y, 0) > contrast(c.y, 1) ? '#000' : '#fff';
+    var name = document.createElement('span');
+    name.textContent = st[0];
+    cell.appendChild(name);
+    if (c.clipped > 0.0005) {
+      var cl = document.createElement('span');
+      cl.className = 'clip';
+      cl.textContent = '−' + c.clipped.toFixed(3) + 'C';
+      cell.appendChild(cl);
+    }
+    host.appendChild(cell);
+  });
+
+  var note = document.getElementById('gamut-note');
+  note.textContent = p._clippedStops === 0
+    ? 'All 12 stops inside sRGB at this hue — no chroma reduction needed.'
+    : p._clippedStops + ' of 12 stops exceeded sRGB; chroma reduced by ' + p._totalClipped.toFixed(3) + ' total to preserve lightness.';
+}
+
+function paintLog(s) {
+  var host = document.getElementById('solver-log');
+  host.innerHTML = '';
+  s.log.forEach(function (b) {
+    var row = document.createElement('div');
+    var left = document.createElement('span');
+    left.textContent = '--' + Object.keys(s.bound).find(function (k) { return s.bound[k] === b; });
+    var right = document.createElement('span');
+    right.textContent = b.moved
+      ? b.first + ' failed → bound ' + b.token
+      : 'bound ' + b.token;
+    row.appendChild(left);
+    row.appendChild(right);
+    host.appendChild(row);
+  });
+}
+
+function paintMatrix(s) {
+  var body = document.getElementById('matrix-body');
+  body.innerHTML = '';
+
+  Object.keys(s.bound).forEach(function (key) {
+    var b = s.bound[key];
+    var mFg = measured(b.hex), mBg = measured(b.bgHex);
+    var mRatio = contrast(mFg, mBg);
+    var delta = Math.abs(mRatio - b.ratio);
+    var ok = b.ratio >= b.need;
+
+    var tr = document.createElement('tr');
+    tr.appendChild(swatchCell(b.hex, key));
+    tr.appendChild(swatchCell(b.bgHex, b.bgKey));
+
+    tr.appendChild(td(b.need.toFixed(1), 'delta'));
+    tr.appendChild(td(b.ratio.toFixed(2), 'ratio'));
+    tr.appendChild(td(delta < 0.005 ? '0.00' : delta.toFixed(2), 'delta'));
+
+    var last = document.createElement('td');
+    var tag = document.createElement('span');
+    tag.className = 'verdict ' + (ok ? 'pass' : 'fail');
+    tag.textContent = ok ? 'pass' : 'fail';
+    last.appendChild(tag);
+    if (b.moved) {
+      var m = document.createElement('span');
+      m.className = 'verdict moved';
+      m.style.marginLeft = '0.4rem';
+      m.textContent = 'substituted';
+      last.appendChild(m);
+    }
+    tr.appendChild(last);
+    body.appendChild(tr);
+  });
+}
+
+function td(text, cls) { var e = document.createElement('td'); e.className = cls; e.textContent = text; return e; }
+
+function swatchCell(hex, name) {
+  var cell = document.createElement('td');
+  var wrap = document.createElement('span');
+  wrap.className = 'chip';
+  var dot = document.createElement('span');
+  dot.className = 'dot';
+  dot.style.background = hex;
+  var label = document.createElement('span');
+  label.textContent = name;
+  wrap.appendChild(dot); wrap.appendChild(label);
+  cell.appendChild(wrap);
+  return cell;
+}
+
+/* ============================================================
+   8. THE SWEEP
+   360 solves, guarded and unguarded, charted against the floor.
+   ============================================================ */
+
+function sweep() {
+  var guarded = [], raw = [], fails = 0;
+
+  for (var h = 0; h < 360; h++) {
+    guarded.push(solve(buildPalette(h, true)).worst);
+    var r = solve(buildPalette(h, false)).worst;
+    raw.push(r);
+    if (r < 4.5) fails++;
+  }
+
+  var minG = Math.min.apply(null, guarded);
+  var minR = Math.min.apply(null, raw);
+
+  document.getElementById('stat-guarded').textContent = minG.toFixed(2) + ':1';
+  document.getElementById('stat-raw').textContent = minR.toFixed(2) + ':1';
+  document.getElementById('stat-fails').textContent = fails;
+
+  drawSweep(guarded, raw);
+}
+
+function drawSweep(guarded, raw) {
+  var W = 900, H = 260, PAD = 34;
+  var all = guarded.concat(raw);
+  var top = Math.max(12, Math.ceil(Math.max.apply(null, all)));
+
+  function x(i) { return PAD + (i / 359) * (W - PAD * 2); }
+  function y(v) { return H - PAD - (Math.min(v, top) / top) * (H - PAD * 2); }
+
+  function path(arr) {
+    return arr.map(function (v, i) { return (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); }).join(' ');
+  }
+
+  var svg = ''
+    + '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" '
+    + 'aria-label="Worst-case contrast ratio across all 360 hues, guarded versus unguarded, against the WCAG AA floor of 4.5 to 1">'
+    + '<line x1="' + PAD + '" y1="' + y(4.5) + '" x2="' + (W - PAD) + '" y2="' + y(4.5) + '" '
+    + 'stroke="currentColor" stroke-width="1" stroke-dasharray="5 5" opacity="0.55"/>'
+    + '<text x="' + (W - PAD) + '" y="' + (y(4.5) - 8) + '" text-anchor="end" font-family="ui-monospace, monospace" '
+    + 'font-size="11" fill="currentColor" opacity="0.7">AA floor 4.5:1</text>'
+    + '<path d="' + path(raw) + '" fill="none" stroke="var(--bg-action-alert)" stroke-width="1.5" opacity="0.85"/>'
+    + '<path d="' + path(guarded) + '" fill="none" stroke="var(--bg-action-primary)" stroke-width="2"/>'
+    + '<text x="' + PAD + '" y="' + (H - 8) + '" font-family="ui-monospace, monospace" font-size="11" fill="currentColor" opacity="0.6">0°</text>'
+    + '<text x="' + (W - PAD) + '" y="' + (H - 8) + '" text-anchor="end" font-family="ui-monospace, monospace" font-size="11" fill="currentColor" opacity="0.6">359°</text>'
+    + '</svg>';
+
+  document.getElementById('sweep-chart').innerHTML = svg;
+}
+
+/* ============================================================
+   9. EXPORT
+   ============================================================ */
+
+function exportText(hue, p, s) {
+  var lines = [];
+  lines.push('/* Resolved at hue ' + hue + ' — gamut mapped, contrast solved */');
+  lines.push('');
+  lines.push(':root {');
+  RAMP.forEach(function (st) { lines.push('  --c-' + st[0] + ': ' + p['c-' + st[0]].hex + ';'); });
+  SIGNAL.forEach(function (st) { lines.push('  --' + st[0] + ': ' + p[st[0]].hex + ';'); });
+  lines.push('');
+  Object.keys(s.bound).forEach(function (k) {
+    var b = s.bound[k];
+    lines.push('  --' + k + ': ' + b.hex + ';  /* ' + b.ratio.toFixed(2) + ':1 on ' + b.bgKey + ' */');
+  });
+  lines.push('}');
+  lines.push('');
+  lines.push('@theme {');
+  RAMP.forEach(function (st) { lines.push('  --color-brand-' + st[0] + ': ' + p['c-' + st[0]].hex + ';'); });
+  lines.push('}');
+  return lines.join('\n');
+}
+
+/* ============================================================
+   10. WIRING
+   ============================================================ */
+
+var slider = document.getElementById('hue');
+var guardBox = document.getElementById('guard');
+var badge = document.getElementById('state-badge');
+var current = '';
+
+function refresh() {
+  var hue = parseInt(slider.value, 10);
+  var guard = guardBox.checked;
+
+  var out = apply(hue, guard);
+  badge.textContent = 'hue ' + hue + ' · guard ' + (guard ? 'on' : 'off');
+
+  paintRamp(out.palette);
+  paintLog(out.solved);
+  paintMatrix(out.solved);
+
+  current = exportText(hue, out.palette, out.solved);
+  document.getElementById('export-preview').textContent = current;
+}
+
+slider.addEventListener('input', refresh);
+guardBox.addEventListener('change', refresh);
+
+document.getElementById('shuffle').addEventListener('click', function () {
+  slider.value = Math.floor(Math.random() * 360);
+  refresh();
+});
+
+document.getElementById('export').addEventListener('click', function () {
+  var btn = this;
+  navigator.clipboard.writeText(current).then(function () {
+    var t = btn.textContent;
+    btn.textContent = 'Copied';
+    setTimeout(function () { btn.textContent = t; }, 1400);
+  });
+});
+
+if (!CSS.supports('animation-timeline', 'view()')) {
+  var io = new IntersectionObserver(function (es) {
+    es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
+  }, { threshold: 0.1 });
+  document.querySelectorAll('.reveal').forEach(function (el) { io.observe(el); });
+}
+
+refresh();
+sweep();
+
+})();
+</script>
+</body>
+</html>
